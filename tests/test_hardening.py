@@ -29,12 +29,27 @@ def test_idle_timeout_invalid_warns(caplog):
 
 
 def test_merge_csp():
-    assert security.merge_csp([]) == ["frame-ancestors 'none'"]
-    assert security.merge_csp(["default-src 'self'"]) == ["default-src 'self'; frame-ancestors 'none'"]
-    assert security.merge_csp(["default-src 'self'; frame-ancestors *"]) == \
-        ["default-src 'self'; frame-ancestors 'none'"]
-    assert security.merge_csp(["a 'self'", "b 'self'"]) == \
-        ["a 'self'; frame-ancestors 'none'", "b 'self'; frame-ancestors 'none'"]
+    assert security.merge_csp([]) == ["frame-ancestors 'none'; object-src 'none'; base-uri 'self'"]
+    assert security.merge_csp(["default-src 'self'"]) == [
+        "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+    ]
+    assert security.merge_csp(["default-src 'self'; frame-ancestors *"]) == [
+        "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+    ]
+    assert security.merge_csp(["a 'self'", "b 'self'"]) == [
+        "a 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+        "b 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+    ]
+
+
+def test_termpage_cdn_assets_pin_sri():
+    import re
+    html = open(os.path.join(TEMPLATE_DIR, 'termpage.html'), encoding='utf-8').read()
+    tags = re.findall(r'<(?:script|link)\b[^>]*cdn\.jsdelivr\.net[^>]*>', html)
+    assert len(tags) == 4
+    for tag in tags:
+        assert 'integrity="sha384-' in tag, f'missing SRI on {tag}'
+        assert 'crossorigin="anonymous"' in tag, f'missing crossorigin on {tag}'
 
 
 class Page(tornado.web.RequestHandler):
@@ -56,16 +71,20 @@ class FramingHeaders(AsyncHTTPTestCase):
         r = self.fetch(path)
         assert r.code == expect_status
         assert r.headers['X-Frame-Options'] == 'DENY'
+        assert r.headers['X-Content-Type-Options'] == 'nosniff'
+        assert r.headers['Referrer-Policy'] == 'no-referrer'
         return r.headers.get_list('Content-Security-Policy')
 
     def test_plain(self):
-        assert self.check('/plain', 200) == ["frame-ancestors 'none'"]
+        assert self.check('/plain', 200) == ["frame-ancestors 'none'; object-src 'none'; base-uri 'self'"]
 
     def test_existing_csp_merged(self):
-        assert self.check('/page', 200) == ["default-src 'self'; frame-ancestors 'none'"]
+        assert self.check('/page', 200) == [
+            "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+        ]
 
     def test_error_response(self):
-        assert self.check('/missing', 404) == ["frame-ancestors 'none'"]
+        assert self.check('/missing', 404) == ["frame-ancestors 'none'; object-src 'none'; base-uri 'self'"]
 
 
 class Echo(tornado.websocket.WebSocketHandler):
@@ -81,7 +100,9 @@ class WebsocketHandshake(AsyncHTTPTestCase):
         conn = await tornado.websocket.websocket_connect(
             'ws://127.0.0.1:%d/ws' % self.get_http_port())
         assert conn.headers['X-Frame-Options'] == 'DENY'
-        assert conn.headers['Content-Security-Policy'] == "frame-ancestors 'none'"
+        assert conn.headers['X-Content-Type-Options'] == 'nosniff'
+        assert conn.headers['Referrer-Policy'] == 'no-referrer'
+        assert conn.headers['Content-Security-Policy'] == "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
         conn.close()
 
 
