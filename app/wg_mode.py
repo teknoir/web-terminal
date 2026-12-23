@@ -333,7 +333,6 @@ def require_same_site(handler):
                 return
             raise tornado.web.HTTPError(403, reason='Cross-site request refused')
     raise tornado.web.HTTPError(403, reason='Cross-site request refused')
-    raise tornado.web.HTTPError(403, reason='Cross-site request refused')
 
 
 class WGNewTerminalHandler(tornado.web.RequestHandler):
